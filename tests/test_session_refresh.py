@@ -117,24 +117,13 @@ def test_corrupt_state_does_not_request_fresh_login(
     assert state_file.read_text() == "invalid JSON"
 
 
-@pytest.mark.parametrize(
-    ("refresh_status", "login_status", "expected_status", "commands"),
-    [
-        (0, 0, 0, ["refresh-session"]),
-        (3, 0, 0, ["refresh-session", "login"]),
-        (3, 1, 1, ["refresh-session", "login"]),
-        (1, 0, 1, ["refresh-session"]),
-        (2, 0, 2, ["refresh-session"]),
-        (130, 0, 130, ["refresh-session"]),
-    ],
-)
-def test_login_script_only_reauthenticates_for_auth_failure(
+def _run_example_login_script(
     tmp_path: Path,
+    *,
+    script_args: list[str],
     refresh_status: int,
     login_status: int,
-    expected_status: int,
-    commands: list[str],
-) -> None:
+) -> tuple[subprocess.CompletedProcess[str], list[dict[str, object]]]:
     stub = tmp_path / "uvx"
     stub.write_text(
         f"#!{sys.executable}\n"
@@ -161,14 +150,45 @@ sys.exit(int(os.environ["REFRESH_STATUS" if args[1] == "refresh-session" else "L
     env["JUMPSERVER_PASSWORD"] = "inherited-password-must-not-be-exported"
     script = Path(__file__).resolve().parents[1] / "examples" / "login.sh"
     result = subprocess.run(
-        ["bash", "-x", str(script)],
+        ["bash", "-x", str(script), *script_args],
         env=env,
         text=True,
         capture_output=True,
         check=False,
     )
+    calls = (
+        [json.loads(line) for line in log_file.read_text().splitlines()]
+        if log_file.exists()
+        else []
+    )
+    return result, calls
+
+
+@pytest.mark.parametrize(
+    ("refresh_status", "login_status", "expected_status", "commands"),
+    [
+        (0, 0, 0, ["refresh-session"]),
+        (3, 0, 0, ["refresh-session", "login"]),
+        (3, 1, 1, ["refresh-session", "login"]),
+        (1, 0, 1, ["refresh-session"]),
+        (2, 0, 2, ["refresh-session"]),
+        (130, 0, 130, ["refresh-session"]),
+    ],
+)
+def test_login_script_only_reauthenticates_for_auth_failure(
+    tmp_path: Path,
+    refresh_status: int,
+    login_status: int,
+    expected_status: int,
+    commands: list[str],
+) -> None:
+    result, calls = _run_example_login_script(
+        tmp_path,
+        script_args=[],
+        refresh_status=refresh_status,
+        login_status=login_status,
+    )
     assert result.returncode == expected_status
-    calls = [json.loads(line) for line in log_file.read_text().splitlines()]
     assert [call["command"] for call in calls] == commands
     assert all(not call["password_exported"] for call in calls)
     assert "replace-with-your-password" not in result.stdout + result.stderr
@@ -176,3 +196,59 @@ sys.exit(int(os.environ["REFRESH_STATUS" if args[1] == "refresh-session" else "L
         assert calls[-1]["password"] == "replace-with-your-password"
         assert "--password-stdin" in calls[-1]["args"]
         assert "replace-with-your-password" not in calls[-1]["args"]
+
+
+@pytest.mark.parametrize(
+    ("script_args", "login_status", "expected_status"),
+    [
+        (["--force"], 0, 0),
+        (["-f"], 0, 0),
+        (["--force"], 1, 1),
+    ],
+)
+def test_login_script_force_flag_skips_refresh(
+    tmp_path: Path,
+    script_args: list[str],
+    login_status: int,
+    expected_status: int,
+) -> None:
+    result, calls = _run_example_login_script(
+        tmp_path,
+        script_args=script_args,
+        refresh_status=0,
+        login_status=login_status,
+    )
+    assert result.returncode == expected_status
+    assert [call["command"] for call in calls] == ["login"]
+    assert all(not call["password_exported"] for call in calls)
+    assert "replace-with-your-password" not in result.stdout + result.stderr
+    assert calls[-1]["password"] == "replace-with-your-password"
+    assert "--password-stdin" in calls[-1]["args"]
+    assert "replace-with-your-password" not in calls[-1]["args"]
+
+
+@pytest.mark.parametrize(
+    ("script_args", "expected_status", "expect_stdout"),
+    [
+        (["--help"], 0, True),
+        (["-h"], 0, True),
+        (["--unknown"], 2, False),
+    ],
+)
+def test_login_script_help_and_unknown_flags(
+    tmp_path: Path,
+    script_args: list[str],
+    expected_status: int,
+    expect_stdout: bool,
+) -> None:
+    result, calls = _run_example_login_script(
+        tmp_path,
+        script_args=script_args,
+        refresh_status=0,
+        login_status=0,
+    )
+    assert result.returncode == expected_status
+    assert calls == []
+    assert "replace-with-your-password" not in result.stdout + result.stderr
+    output = result.stdout if expect_stdout else result.stderr
+    assert "Usage:" in output

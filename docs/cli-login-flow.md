@@ -67,9 +67,13 @@ able to read the script can read its password; keep the populated copy out of Gi
 - `2`: invalid CLI arguments.
 - `130`: interrupted by the operator.
 
-The example script starts a fresh login only for exit status `3`. MFA remains
-manual whenever JumpServer requires it. The [glossary](../GLOSSARY.md) defines
-the distinction between session refresh, fresh login, and durable REST credentials.
+The example script starts a fresh login only for exit status `3`. Passing
+`--force` (or `-f`) to [login script](../examples/login.sh) skips
+`refresh-session --force` and directly starts a fresh login (still reusing an
+existing valid durable access key when available), `-h`/`--help` prints usage
+and exits `0`, and unknown flags exit `2`. MFA remains manual whenever
+JumpServer requires it. The [glossary](../GLOSSARY.md) defines the distinction
+between session refresh, fresh login, and durable REST credentials.
 
 ## Implemented Authentication Strategy
 
